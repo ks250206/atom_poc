@@ -1,0 +1,7 @@
+/target
+/.env
+/.env.*
+!/.env.example
+/.wifi/
+.DS_Store
+__pycache__/

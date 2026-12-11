@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ja" data-mode="device">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:,">
+  <title>AtomS3 温湿度</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: #f4f5f1;
+      color: #1d2b24;
+      font: 16px/1.5 system-ui, sans-serif;
+    }
+    main { width: min(100%, 640px); margin: 0 auto; padding: clamp(30px, 9vw, 96px) 20px; }
+    h1 { margin: 0; font-size: clamp(30px, 6vw, 44px); letter-spacing: -.04em; }
+    #device { margin: 2px 0 24px; color: #4b5c53; overflow-wrap: anywhere; }
+    dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0; }
+    .tile { background: white; border: 1px solid #dbe0d8; border-radius: 16px; padding: clamp(12px, 4vw, 24px); }
+    dt { color: #4b5c53; font-weight: 600; }
+    dd { margin: 8px 0 0; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .value { font-size: clamp(24px, 8vw, 54px); font-weight: 700; letter-spacing: -.05em; }
+    .unit { font-size: 13px; }
+    #temperature { color: #a44520; }
+    #humidity { color: #176651; }
+    footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin-top: 16px; }
+    #status { margin: 0; color: #4b5c53; font-size: 14px; }
+    #status.error { color: #a44520; }
+    button { border: 1px solid #a5afa7; border-radius: 9px; background: white; color: inherit; font: inherit; padding: 9px 16px; cursor: pointer; }
+    button:disabled { opacity: .55; cursor: default; }
+    html[data-mode="device"] #connect, html[data-mode="pages"] #readings { display: none; }
+    form { display: grid; gap: 10px; margin-top: 24px; max-width: 400px; }
+    form p { margin: 0 0 4px; color: #4b5c53; }
+    input { min-width: 0; border: 1px solid #a5afa7; border-radius: 9px; color: inherit; font: inherit; padding: 10px 12px; }
+    form button { justify-self: start; background: #1d2b24; color: white; }
+    @media (max-width: 350px) { dl { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main id="readings">
+    <h1>温湿度</h1>
+    <p id="device">AtomS3</p>
+    <dl>
+      <div class="tile">
+        <dt>温度</dt>
+        <dd><span id="temperature" class="value">–</span> <span class="unit">℃</span></dd>
+      </div>
+      <div class="tile">
+        <dt>相対湿度</dt>
+        <dd><span id="humidity" class="value">–</span> <span class="unit">%RH</span></dd>
+      </div>
+    </dl>
+    <footer>
+      <p id="status" role="status">取得中…</p>
+      <button id="refresh" type="button">更新</button>
+    </footer>
+  </main>
+  <main id="connect">
+    <h1>AtomS3 温湿度</h1>
+    <form id="connection-form">
+      <p>Tailscaleを接続して、AtomS3のIPv4アドレスを入力してください。</p>
+      <label for="address">AtomS3のTailscale IP</label>
+      <input id="address" placeholder="100.x.x.x" inputmode="decimal" autocomplete="off" required>
+      <button type="submit">温湿度を開く</button>
+    </form>
+  </main>
+  <script>
+    const device = document.getElementById('device');
+    const temperature = document.getElementById('temperature');
+    const humidity = document.getElementById('humidity');
+    const status = document.getElementById('status');
+    const refresh = document.getElementById('refresh');
+    let timer;
+    let lastUpdated;
+
+    async function update() {
+      clearTimeout(timer);
+      refresh.disabled = true;
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 6000);
+      try {
+        const response = await fetch('/reading', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error(response.status === 503 ? 'センサーの測定値がありません' : '取得できません');
+        const reading = await response.json();
+        device.textContent = reading.device_name;
+        temperature.textContent = reading.temperature_c.toFixed(1);
+        humidity.textContent = reading.humidity_rh.toFixed(1);
+        lastUpdated = new Date().toLocaleTimeString('ja-JP');
+        status.textContent = `最終取得 ${lastUpdated}`;
+        status.classList.remove('error');
+      } catch (error) {
+        const message = error.message === 'センサーの測定値がありません' ? error.message : '取得できません';
+        status.textContent = lastUpdated ? `${message}（最終取得 ${lastUpdated}）` : message;
+        status.classList.add('error');
+      } finally {
+        clearTimeout(timeout);
+        refresh.disabled = false;
+        timer = setTimeout(update, 5000);
+      }
+    }
+
+    if (document.documentElement.dataset.mode === 'pages') {
+      const address = document.getElementById('address');
+      address.addEventListener('input', () => address.setCustomValidity(''));
+      document.getElementById('connection-form').addEventListener('submit', event => {
+        event.preventDefault();
+        const ip = address.value.trim();
+        const octets = ip.split('.');
+        const valid = octets.length === 4 && octets[0] === '100'
+          && Number(octets[1]) >= 64 && Number(octets[1]) <= 127
+          && octets.every(octet => /^(0|[1-9]\d{0,2})$/.test(octet) && Number(octet) <= 255);
+        if (!valid) {
+          address.setCustomValidity('AtomS3のTailscale IPv4アドレスを入力してください。');
+          address.reportValidity();
+          return;
+        }
+        location.assign(`http://${ip}:8080/`);
+      });
+    } else {
+      refresh.addEventListener('click', update);
+      update();
+    }
+  </script>
+</body>
+</html>
