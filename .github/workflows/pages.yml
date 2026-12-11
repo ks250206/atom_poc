@@ -24,7 +24,8 @@ jobs:
       - name: Prepare the connection page
         run: |
           mkdir -p _site
-          sed 's/data-mode="device"/data-mode="pages"/' dashboard.html > _site/index.html
+          sed 's/^<html lang="ja" data-mode="device">$/<html lang="ja" data-mode="pages">/' dashboard.html > _site/index.html
+          grep -Fxq '<html lang="ja" data-mode="pages">' _site/index.html
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
