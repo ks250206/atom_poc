@@ -1,7 +1,6 @@
 //! The AtomS3 transport, persistent identity and USB provisioning for the tailnet node.
 
 mod config;
-mod enterprise;
 mod transport;
 
 use alloc::{sync::Arc, vec};
@@ -25,10 +24,9 @@ use mesh_core::control::session::{Refusal, SessionError};
 use mesh_embassy::{Config as MeshConfig, Mesh, MeshError, mesh_core};
 use static_cell::StaticCell;
 
-use config::{ConfigStore, WifiProfile, receive_wifi};
+use crate::readings;
+use config::{ConfigStore, receive_wifi};
 use transport::{NetworkDial, NetworkUdp, synchronize_clock};
-
-const HOSTNAME: &str = "atoms3-env";
 
 pub fn start(
     spawner: Spawner,
@@ -60,8 +58,8 @@ async fn tailnet_task(
             return;
         }
     };
-    let mut settings = match store.wifi() {
-        Ok(settings) => settings.map(WifiProfile::Personal),
+    let stored = match store.wifi() {
+        Ok(settings) => settings,
         Err(error) => {
             log::error!("Wi-Fi configuration read: {error:?}");
             return;
@@ -75,44 +73,29 @@ async fn tailnet_task(
         }
     };
 
-    // A new configuration can replace saved credentials during a failed connection.
+    log::info!("WIFI_SETUP_READY");
+    let mut wifi = if let Some(saved) = &stored {
+        match select(receive_wifi(&mut serial), Timer::after_secs(6)).await {
+            Either::First(new) => new,
+            Either::Second(()) => saved.clone(),
+        }
+    } else {
+        receive_wifi(&mut serial).await
+    };
     loop {
-        let profile = if let Some(wifi) = settings.take() {
-            wifi
-        } else {
-            log::info!("WIFI_SETUP_READY");
-            receive_wifi(&mut serial).await
-        };
-        let wifi = match profile {
-            WifiProfile::Personal(wifi) => wifi,
-            WifiProfile::Enterprise(settings) => {
-                if let Err(error) = settings.configure(&mut controller) {
-                    log::error!("EDUROAM_SETUP_ERROR {error}");
-                    return;
-                }
-                match controller.connect_async().await {
-                    Ok(_) => {
-                        log::info!("WIFI_CONNECTED");
-                        break;
-                    }
-                    Err(error) => {
-                        log::error!("EDUROAM_SETUP_ERROR {error:?}");
-                        return;
-                    }
-                }
-            }
-        };
         let auth = if wifi.password.is_empty() {
             AuthenticationMethodConfig::Open
         } else {
             let Ok(password) = wifi.password.as_str().try_into() else {
                 log::warn!("Wi-Fi password format rejected");
+                wifi = receive_wifi(&mut serial).await;
                 continue;
             };
             AuthenticationMethodConfig::Wpa2Personal(password)
         };
         let Ok(ssid) = wifi.ssid.as_str().try_into() else {
             log::warn!("Wi-Fi SSID format rejected");
+            wifi = receive_wifi(&mut serial).await;
             continue;
         };
         let config = Config::Station(
@@ -122,11 +105,12 @@ async fn tailnet_task(
         );
         if let Err(error) = controller.set_config(&config) {
             log::warn!("Wi-Fi setting rejected: {error:?}");
+            wifi = receive_wifi(&mut serial).await;
             continue;
         }
         match controller.connect_async().await {
             Ok(_) => {
-                if !matches!(store.wifi(), Ok(Some(old)) if old.ssid == wifi.ssid && old.password == wifi.password)
+                if stored.as_ref() != Some(&wifi)
                     && let Err(error) = store.save_wifi(&wifi)
                 {
                     log::error!("Wi-Fi configuration save: {error:?}");
@@ -138,12 +122,9 @@ async fn tailnet_task(
             Err(error) => log::warn!("Wi-Fi connection: {error:?}"),
         }
         log::info!("WIFI_SETUP_READY");
-        settings = Some(
-            match select(receive_wifi(&mut serial), Timer::after_secs(8)).await {
-                Either::First(new) => new,
-                Either::Second(()) => WifiProfile::Personal(wifi),
-            },
-        );
+        if let Either::First(new) = select(receive_wifi(&mut serial), Timer::after_secs(8)).await {
+            wifi = new;
+        }
     }
 
     let Ok(_trng) = Trng::try_new() else {
@@ -201,9 +182,9 @@ async fn tailnet_task(
         };
         let mut config =
             MeshConfig::small("https://controlplane.tailscale.com".into(), machine, node);
-        config.hostname = HOSTNAME.into();
+        config.hostname = wifi.device_name.as_str().into();
         config.settings.tcp_buffer = 4096;
-        config.settings.listen_buffer = 4096;
+        config.settings.listen_buffer = 1536;
         config.settings.max_active_peers = 4;
         config.derp_queue = 8;
         config.http2.header_table_size = 1024;
@@ -219,7 +200,7 @@ async fn tailnet_task(
             let joined = async {
                 mesh.joined().await;
                 log::info!("TAILNET_JOINED {:?}", mesh.addresses());
-                core::future::pending::<()>().await;
+                readings::serve(&mesh, &config.hostname).await;
             };
             match select(mesh.run(&udp, &dial), joined).await {
                 Either::First(Err(MeshError::Control(SessionError::Refused(

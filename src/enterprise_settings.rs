@@ -2,7 +2,6 @@ use alloc::string::String;
 
 #[derive(serde::Deserialize)]
 pub struct EnterpriseSettings {
-    #[cfg(target_os = "espidf")]
     #[serde(default)]
     pub device_name: Option<String>,
     pub ssid: String,

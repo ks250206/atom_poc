@@ -19,6 +19,7 @@ use mesh_embassy::{
 use std::ffi::CString;
 
 use crate::{
+    device_name,
     enterprise_settings::EnterpriseSettings,
     readings,
     transport::{NetDial, NetworkUdp},
@@ -42,14 +43,11 @@ async fn run_network(modem: Modem<'static>) -> Result<(), Failure> {
     let wifi = EspWifi::new(modem, sysloop.clone(), None)?;
     let mut wifi = AsyncWifi::wrap(wifi, sysloop, timer)?;
     let profile = receive_profile().await?;
-    let device_name = profile.device_name.as_deref().unwrap_or("atoms3-env");
-    if !(1..=63).contains(&device_name.len())
-        || device_name.starts_with('-')
-        || device_name.ends_with('-')
-        || !device_name
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
-    {
+    let device_name = profile
+        .device_name
+        .as_deref()
+        .unwrap_or(device_name::DEFAULT);
+    if !device_name::valid(device_name) {
         return Err("invalid DEVICE_NAME".into());
     }
     let device_name = device_name.to_owned();

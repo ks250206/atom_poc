@@ -4,9 +4,11 @@
 #[cfg(feature = "tailscale")]
 extern crate alloc;
 
+#[cfg(feature = "tailscale")]
+mod device_name;
 mod display;
 #[cfg(feature = "tailscale")]
-mod enterprise_settings;
+mod readings;
 mod sht40;
 #[cfg(feature = "tailscale")]
 mod tailnet;
@@ -103,6 +105,8 @@ async fn main(spawner: Spawner) {
             }
         };
 
+        #[cfg(feature = "tailscale")]
+        readings::update(reading.as_ref());
         if let Err(error) = display::draw_reading(&mut lcd, reading) {
             log::warn!("LCD update failed: {error:?}");
         }

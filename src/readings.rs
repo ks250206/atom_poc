@@ -1,6 +1,7 @@
-use std::borrow::Cow;
-use std::sync::Mutex;
+use alloc::{borrow::Cow, format};
+use core::cell::Cell;
 
+use critical_section::Mutex;
 use embassy_time::{Duration, Timer, with_timeout};
 use embedded_io_async::{Read, Write};
 use mesh_embassy::{Mesh, TcpError, TcpStream};
@@ -8,12 +9,13 @@ use mesh_embassy::{Mesh, TcpError, TcpStream};
 use crate::sht40::Reading;
 
 const PORT: u16 = 8080;
-const DASHBOARD: &str = include_str!("../../dashboard.html");
+const DASHBOARD: &str = include_str!("../dashboard.html");
 const JSON: &str = "application/json";
-static LATEST: Mutex<Option<(f32, f32)>> = Mutex::new(None);
+static LATEST: Mutex<Cell<Option<(f32, f32)>>> = Mutex::new(Cell::new(None));
 
 pub fn update(reading: Option<&Reading>) {
-    *LATEST.lock().unwrap() = reading.map(|reading| (reading.temperature_c, reading.humidity_rh));
+    let reading = reading.map(|reading| (reading.temperature_c, reading.humidity_rh));
+    critical_section::with(|section| LATEST.borrow(section).set(reading));
 }
 
 pub async fn serve(mesh: &Mesh, device_name: &str) {
@@ -68,22 +70,24 @@ async fn reply(client: &mut TcpStream<'_>, device_name: &str) -> Result<(), TcpE
                 "text/html; charset=utf-8",
                 Cow::Borrowed(DASHBOARD),
             ),
-            (Some(b"GET"), Some(b"/reading")) => match *LATEST.lock().unwrap() {
-                Some((temperature_c, humidity_rh)) => (
-                    "200 OK",
-                    JSON,
-                    Cow::Owned(format!(
-                        r#"{{"device_name":"{device_name}","temperature_c":{temperature_c:.2},"humidity_rh":{humidity_rh:.2}}}"#
-                    )),
-                ),
-                None => (
-                    "503 Service Unavailable",
-                    JSON,
-                    Cow::Owned(format!(
-                        r#"{{"device_name":"{device_name}","error":"sensor_unavailable"}}"#
-                    )),
-                ),
-            },
+            (Some(b"GET"), Some(b"/reading")) => {
+                match critical_section::with(|section| LATEST.borrow(section).get()) {
+                    Some((temperature_c, humidity_rh)) => (
+                        "200 OK",
+                        JSON,
+                        Cow::Owned(format!(
+                            r#"{{"device_name":"{device_name}","temperature_c":{temperature_c:.2},"humidity_rh":{humidity_rh:.2}}}"#
+                        )),
+                    ),
+                    None => (
+                        "503 Service Unavailable",
+                        JSON,
+                        Cow::Owned(format!(
+                            r#"{{"device_name":"{device_name}","error":"sensor_unavailable"}}"#
+                        )),
+                    ),
+                }
+            }
             (Some(b"GET"), _) => (
                 "404 Not Found",
                 JSON,

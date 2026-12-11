@@ -264,6 +264,7 @@ dependencies = [
  "arkitekt-mesh-embassy",
  "arkitekt-spec",
  "crc32fast",
+ "critical-section",
  "embassy-executor",
  "embassy-futures",
  "embassy-net",
@@ -282,11 +283,9 @@ dependencies = [
  "esp-log",
  "esp-radio",
  "esp-rtos",
- "esp-wifi-sys-esp32s3",
  "heapless",
  "log",
  "mipidsi",
- "portable-atomic",
  "serde",
  "serde_json",
  "static_cell",
@@ -3165,9 +3164,6 @@ name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85"
-dependencies = [
- "critical-section",
-]
 
 [[package]]
 name = "portable-atomic-util"

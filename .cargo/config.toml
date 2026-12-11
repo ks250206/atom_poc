@@ -2,10 +2,10 @@
 target = "xtensa-esp32s3-none-elf"
 
 [alias]
-eduroam-build = "build --release --target xtensa-esp32s3-espidf --bin atom_poc_eduroam --features eduroam -Zbuild-std=std,panic_abort"
+eduroam-build = "build --release --target xtensa-esp32s3-espidf --bin atom_poc_eduroam --no-default-features --features eduroam -Zbuild-std=std,panic_abort"
 
 [target.xtensa-esp32s3-none-elf]
-runner = "espflash flash --monitor --chip esp32s3 --flash-size 8mb --before usb-reset"
+runner = "espflash flash --monitor --chip esp32s3 --flash-size 8mb --before usb-reset --partition-table partitions.csv"
 rustflags = ["-C", "link-arg=-nostartfiles"]
 
 [target.xtensa-esp32s3-espidf]

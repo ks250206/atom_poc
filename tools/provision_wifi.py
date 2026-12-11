@@ -40,16 +40,41 @@ def ask(prompt, *, hidden=False, gui=False):
     return response.stdout.removesuffix("\n")
 
 
-def personal_command(gui):
-    ssid = ask("2.4 GHz Wi-Fiのネットワーク名（SSID）", gui=gui).encode()
-    password = ask("Wi-Fiのパスワード（入力内容は表示されません）", hidden=True, gui=gui).encode()
-    if not 1 <= len(ssid) <= 32 or len(password) not in {0, *range(8, 64)}:
-        raise SystemExit("SSIDは1〜32バイト、パスワードは8〜63バイトです。オープンWi-Fiは空欄にします。")
-    return f"WIFI {ssid.hex()} {password.hex()}\n".encode("ascii")
+def load_settings(path):
+    if not path.is_file():
+        raise SystemExit(f"設定ファイル {path} がありません。対応する .example をコピーしてください。")
+    return dotenv_values(path, interpolate=False)
+
+
+def device_name(settings):
+    name = settings.get("DEVICE_NAME") or "atoms3-env"
+    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", name):
+        raise SystemExit("DEVICE_NAMEは半角英小文字・数字・ハイフンで1〜63文字にします。")
+    return name
+
+
+def personal_command(settings):
+    if settings.get("WIFI_EAP_METHOD") or settings.get("WIFI_USERNAME"):
+        raise SystemExit("このファイルはeduroam用です。一時テストでは --eduroam を指定してください。")
+    ssid = (settings.get("WIFI_SSID") or "").encode()
+    password = (settings.get("WIFI_PASSWORD") or "").encode()
+    if not 1 <= len(ssid) <= 32 or b"\0" in ssid:
+        raise SystemExit("WIFI_SSIDは1〜32バイトで入力してください。")
+    if len(password) not in {0, *range(8, 64)} or b"\0" in password:
+        raise SystemExit("WIFI_PASSWORDは8〜63バイトです。パスワードのないWi-Fiでは空欄にします。")
+    return f"WIFI {ssid.hex()} {password.hex()} {device_name(settings)}\n".encode("ascii")
+
+
+def prompt_personal(gui):
+    return personal_command({
+        "WIFI_SSID": ask("2.4 GHz Wi-Fiのネットワーク名（SSID）", gui=gui),
+        "WIFI_PASSWORD": ask("Wi-Fiのパスワード（入力内容は表示されません）", hidden=True, gui=gui),
+        "DEVICE_NAME": ask("装置名（空欄で atoms3-env）", gui=gui),
+    })
 
 
 def enterprise_command(env_file):
-    settings = dotenv_values(env_file, interpolate=False)
+    settings = load_settings(env_file)
     fields = {
         "ssid": "WIFI_SSID",
         "username": "WIFI_USERNAME",
@@ -62,12 +87,9 @@ def enterprise_command(env_file):
     missing = [key for key in [*fields.values(), "WIFI_CA_CERT"]
                if key != "WIFI_ANONYMOUS_IDENTITY" and not settings.get(key)]
     if missing:
-        raise SystemExit(".env に入力が必要です → " + ", ".join(missing))
+        raise SystemExit("設定ファイルに入力が必要です → " + ", ".join(missing))
     profile = {name: (settings.get(key) or "") for name, key in fields.items()}
-    device_name = settings.get("DEVICE_NAME") or "atoms3-env"
-    if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", device_name):
-        raise SystemExit("DEVICE_NAMEは半角英小文字・数字・ハイフンで1〜63文字にします。")
-    profile["device_name"] = device_name
+    profile["device_name"] = device_name(settings)
     for name in ("method", "phase2"):
         profile[name] = profile[name].upper().replace("-", "")
     if (profile["method"], profile["phase2"]) not in {("PEAP", "MSCHAPV2"), ("TTLS", "PAP"), ("TTLS", "MSCHAPV2")}:
@@ -127,16 +149,21 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", help="USB serial port, for example /dev/cu.usbmodem1101")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--env-file", type=Path, default=Path(".env"), help="eduroam settings file")
-    mode.add_argument("--personal", action="store_true", help="prompt for WPA2 Personal instead")
+    mode.add_argument("--eduroam", action="store_true", help="use the optional eduroam firmware and profile")
+    mode.add_argument("--personal", action="store_true", help="prompt for ordinary Wi-Fi settings in the terminal")
     mode.add_argument("--gui", action="store_true", help="prompt for WPA2 Personal using macOS dialogs")
+    parser.add_argument("--env-file", type=Path, help="settings file (default: .env or .env.eduroam with --eduroam)")
     parser.add_argument("--monitor", action="store_true", help="keep the USB session open until Tailscale joins")
     parser.add_argument("--keep-open", action="store_true", help="continue monitoring after Tailscale joins")
     args = parser.parse_args()
-    if args.personal or args.gui:
-        command = personal_command(args.gui)
+    if args.eduroam:
+        command = enterprise_command(args.env_file or Path(".env.eduroam"))
+    elif args.personal or args.gui:
+        if args.env_file:
+            parser.error("--env-file cannot be combined with an interactive mode")
+        command = prompt_personal(args.gui)
     else:
-        command = enterprise_command(args.env_file)
+        command = personal_command(load_settings(args.env_file or Path(".env")))
     try:
         configure(args.port, command, args.monitor or args.keep_open, args.keep_open)
     except KeyboardInterrupt:

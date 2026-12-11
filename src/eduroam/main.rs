@@ -1,10 +1,13 @@
 extern crate alloc;
 
+#[path = "../device_name.rs"]
+mod device_name;
 #[path = "../display.rs"]
 mod display;
 #[path = "../enterprise_settings.rs"]
 mod enterprise_settings;
 mod network;
+#[path = "../readings.rs"]
 mod readings;
 #[path = "../sht40.rs"]
 mod sht40;

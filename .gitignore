@@ -2,6 +2,7 @@
 /.env
 /.env.*
 !/.env.example
+!/.env.eduroam.example
 /.wifi/
 .DS_Store
 __pycache__/
